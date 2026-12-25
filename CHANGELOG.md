@@ -31,6 +31,9 @@
 
 ## Unreleased
 
+- Place the version and app license in the desktop footer. Make version details, source and the license available offline in Help on phones and desktops.
+- Add a version-only copy action with a manual fallback when clipboard access is denied.
+
 - Hide the informational footer in the existing phone layout while preserving functional actions and the wider-screen footer.
 
 - Added a cached 100-row pager for SQL results while keeping complete-result CSV/JSON exports.

@@ -1,0 +1,20 @@
+{
+  "license": "MIT License",
+  "licenseHeading": "MIT License",
+  "copyright": "Copyright (c) 2026 ttomohisa",
+  "repository": "",
+  "includeNotices": true,
+  "bundled": [
+    {
+      "name": "sql.js 1.14.1",
+      "file": "licenses/bundled/sql.js-LICENSE.txt",
+      "sha256": "60a3f6e4d7b29b4321359e683b36cf198d24f58e24582070f56e6fa89d5ee2be"
+    }
+  ],
+  "sources": [
+    {
+      "component": "sql.js 1.14.1",
+      "sha256": "a82e74c073ad651d20cd361776cc4ffd2863c7f70f7bbcb1740d865714073df1"
+    }
+  ]
+}
