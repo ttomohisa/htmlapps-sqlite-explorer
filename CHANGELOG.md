@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.1.4 - 2026-12-26
+
+- Keep notifications above mobile navigation, accounting for the safe area and changes to the menu height.
+
 ## v1.1.3 - 2026-11-13
 
 - Fixed stale table rows after replacing a database and mismatched CSV exports after changing the analysis selection.

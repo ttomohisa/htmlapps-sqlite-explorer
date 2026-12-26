@@ -1,7 +1,7 @@
 # APP_SPEC.md
 
 ## Product
-SQLite Explorer v1.1.3
+SQLite Explorer v1.1.4
 
 ## Goal
 A privacy-friendly single-HTML app that lets a user open an unfamiliar SQLite database and quickly understand its structure and data without uploading it.
@@ -13,7 +13,7 @@ A privacy-friendly single-HTML app that lets a user open an unfamiliar SQLite da
 - Must work from `file://` and static hosting.
 - Japanese and English live in the same HTML.
 - No dark mode.
-- v1.1.3 is read-only and never writes back to the source database.
+- v1.1.4 is read-only and never writes back to the source database.
 - Third-party dependencies are pinned and embedded by the build.
 - The self-extract loader is ASCII-only, inherits the embedded favicon from `dist/index.html`, and restores the standalone HTML byte-for-byte.
 
@@ -93,3 +93,7 @@ Long filenames wrap in Overview. In narrow or short windows, Columns stays insid
 - Copy only the public app name, version, build time, variant and source revision when available. If clipboard access fails, offer the same text for manual copying. Never read the clipboard or include file paths or user input in this operation.
 - Test both languages with a keyboard, a narrow viewport and a clean offline browser. Verify the last line of the license is reachable, Escape closes Help and keyboard focus returns to the trigger.
 - Keep `src/app-info.json` aligned with `LICENSE`, the repository configuration and the actual distributed components. The builder reads these files locally through `scripts/expand-app-info.ps1`. Review the original attribution, license, notice, applicable source and distribution terms before changing a component or its recorded digest. Bundled text hashes use UTF-8 without BOM, trimmed and with LF line endings.
+
+## v1.1.4 — Interaction requirements
+
+Keep notifications above mobile navigation, accounting for the safe area and changes to the menu height.
