@@ -50,6 +50,9 @@ async function checkDataRegressions(browser) {
     CREATE TABLE child(a,b,FOREIGN KEY(a,b) REFERENCES parent);
     INSERT INTO parent VALUES(1,1),(1,2);
     INSERT INTO child VALUES(1,2);
+    CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, note TEXT);
+    INSERT INTO users VALUES (1,'Ada','keep-me'),(2,'Alan','drop-me'),(3,'Grace','keep-me');
+    CREATE VIEW user_names AS SELECT name FROM users;
     CREATE VIEW wide_view AS WITH RECURSIVE seq(n) AS
       (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<205) SELECT n FROM seq;
   `);
@@ -88,6 +91,24 @@ async function checkDataRegressions(browser) {
     await go('tables');
     assert.equal(await at('#dataTitle').innerText(), 'alpha');
     assert.match(await download('#exportTableCsv'), /9007199254740993,second,second-generated/);
+    await at('#dataTableSelect').selectOption('users');
+    await at('#rowFilterInput').fill('keep-me');
+    await page.waitForFunction(() => document.querySelectorAll('#dataContainer tbody tr').length === 2);
+    await at('[data-sort-column="name"]').click();
+    await at('[data-sort-column="name"]').click();
+    assert.equal(await download('#exportTableCsv'), 'id,name,note\r\n3,Grace,keep-me\r\n1,Ada,keep-me');
+    await at('#columnsMenu summary').click();
+    await at('[data-visible-column="note"]').uncheck();
+    await page.keyboard.press('Escape');
+    assert.deepEqual(JSON.parse(await download('#exportTableJson')), [{id:3,name:'Grace'},{id:1,name:'Ada'}]);
+    await go('overview');
+    await at('#globalSearchInput').fill('Ada');
+    await at('#runGlobalSearch').click();
+    await at('[data-search-table="user_names"]').click();
+    assert.equal(await at('#dataTableSelect').inputValue(), 'user_names');
+    assert.equal(await at('#dataContainer tbody').innerText(), 'Ada');
+    assert.equal(await at('#dataContainer [data-record-row]').count(), 0);
+    assert.equal(await download('#exportTableCsv'), 'name\r\nAda');
     await at('#dataTableSelect').selectOption('wide_view');
     await at('#nextPage').click();
     assert.match(await at('#pageInfo').innerText(), /101–200/);
@@ -100,11 +121,16 @@ async function checkDataRegressions(browser) {
     assert.equal(await at('#dataTitle').innerText(), 'parent');
     assert.equal(await at('#dataContainer tbody tr').count(), 1);
     assert.deepEqual(await at('#dataContainer tbody .cell-button').allTextContents(), ['1', '2']);
+    assert.deepEqual(JSON.parse(await download('#exportTableJson')), [{a:1,b:2}]);
     await go('query');
     assert.match(await run('PRAGMA user_version(123)'), /blocked/i);
     assert.match(await run('PRAGMA user_version'), /\b0\b/);
     assert.match(await run('SELECT 9007199254740993 AS [update]'), /9007199254740993/);
     assert.deepEqual(JSON.parse(await download('#exportQueryJson')), [{update:'9007199254740993'}]);
+    await run('SELECT id, name FROM users WHERE 0');
+    assert.deepEqual(await at('#queryResults th').allTextContents(), ['id', 'name']);
+    assert.equal(await download('#exportQueryCsv'), 'id,name');
+    assert.equal(await download('#exportQueryJson'), '[]');
     await at('#replaceFileMobile').click();
     await load(second);
     await go('tables');
@@ -160,6 +186,13 @@ async function main() {
         assert.deepEqual(await page.locator('#brandName').evaluate(el => { const r = el.getBoundingClientRect(); return { width:r.width, height:r.height, font:getComputedStyle(el).fontFamily, language:el.lang }; }), titleGeometry, label + ': brand rendering across languages');
         await page.locator(LANGUAGE).click();
         await exerciseActions(page, width, height, label);
+        const ja = language === 'ja';
+        for (const selector of ['#closeCellDialog', '#closeRecordDialog']) {
+          assert.equal(await page.locator(selector).getAttribute('aria-label'), ja ? '閉じる' : 'Close', label);
+        }
+        assert.equal(await page.locator('#replaceFileHeader').getAttribute('aria-label'), ja ? 'データベースを変更' : 'Replace database', label);
+        assert.equal(await page.locator('#erdFocusSelect').getAttribute('aria-label'), ja ? 'ER図の対象テーブル' : 'ER focus', label);
+        assert.equal(await page.locator('#erdFocusSelect option').first().textContent(), ja ? 'すべてのテーブル' : 'All tables', label);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label + ': page width');
         // Responsive changes must not leave the informational footer in a stale state.
         await page.setViewportSize({width:PHONE_WIDTH + 1, height});

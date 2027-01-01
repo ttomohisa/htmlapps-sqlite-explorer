@@ -44,7 +44,7 @@ No installation or account is required.
 - Database overview with table, view, index, row-count, page-size, encoding, and other metadata
 - **Table scale** view showing rows, columns, indexes, foreign keys, and primary-key warnings at a glance
 - Jump directly from the overview to a table in the Data Explorer
-- **Database-wide value search** across text and numeric columns without knowing the schema first
+- **Database-wide value search** across text and numeric columns in tables and views
 - Row filtering, column sorting, column visibility toggles, and resizable columns in Data Explorer
 - **Smart Cell Inspector** for JSON, URLs, UUIDs, possible timestamps, Base64 candidates, and BLOBs
 - Inline PNG / JPEG / GIF / WebP BLOB previews
@@ -107,19 +107,19 @@ It includes:
 - Table-scale ranking with row, column, index, FK, and PK information
 - Relationships detected from declared and inferred foreign keys
 - Observations such as tables without primary keys and foreign-key columns that may lack a matching index
-- Database-wide value search
+- Search tables and views for a value and open a match in Data. Search skips declared BLOB columns and shows up to 100 hits.
 - Database Health score with structural checks, `PRAGMA quick_check`, and `PRAGMA foreign_key_check`
 
 ### Data Explorer
 
 - Select a table or view from the navigation or selector
 - Browse rows in pages of 100
-- Filter across the current table
+- Filter rows in the current table or view
 - Sort by clicking a column header
 - Toggle visible columns and resize headers
 - Click a cell to inspect JSON, dates, URLs, UUIDs, Base64 candidates, and common BLOB formats
 - Use the row `↗` action to follow records referenced by or referencing the current row
-- Export the selected table as CSV or JSON
+- Export visible columns as CSV or JSON. Downloads include all matching rows across pages in the current sort order, including when following a relationship.
 
 ### Schema & relationships
 
@@ -158,6 +158,8 @@ Supported categories include:
 For normal `SELECT` / `WITH` queries, SQLite Explorer also runs `EXPLAIN QUERY PLAN` and presents the plan alongside the result.
 
 SQL results are displayed in pages of 100 rows. Previous / Next browse the cached result without running SQL again; the row count and query time describe the complete query. CSV and JSON export all result rows, regardless of the displayed page. Pagination limits rendered rows, not query execution or result memory.
+
+Queries that return zero rows still show their column names. CSV contains only the header row and JSON contains `[]` when the names are unique.
 
 SQLite integers outside JavaScript’s safe integer range are written as decimal strings in JSON. The display and CSV retain the full digits.
 
