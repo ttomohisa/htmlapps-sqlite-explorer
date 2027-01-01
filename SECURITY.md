@@ -3,7 +3,7 @@
 SQLite Explorer is designed to process user databases locally.
 
 - Runtime network connections are blocked by CSP.
-- v1.1.0 does not execute write SQL.
+- SQLite Explorer rejects write SQL and enables SQLite's `query_only` mode.
 - The original database is not written back.
 - Do not report sensitive database contents in public issues.
 

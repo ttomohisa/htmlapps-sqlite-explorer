@@ -4,8 +4,8 @@ const vm = require('node:vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-// Execute the real application functions with synthetic data and small UI/IO
-// doubles. No browser, real database, or network connection is used here.
+// Execute the application functions with UI/IO doubles. SQLite integration
+// tests use the bundled engine and in-memory fixtures without network access.
 const sourcePath = process.env.SQLITE_TEST_HTML || path.join(__dirname, '../src/index.template.html');
 let source = fs.readFileSync(sourcePath, 'utf8');
 if (source.includes('id="self-extract-payload"')) {
@@ -34,7 +34,8 @@ function harness(lang = 'en') {
     if (!elements.has(id)) elements.set(id, {
       value: '', innerHTML: '', textContent: '', disabled: true, hidden: false,
       classList: { add() {}, remove() {}, toggle() {} },
-      addEventListener() {}, setAttribute(name, value) { this[name] = value; },
+      events: {}, addEventListener(type, handler) { this.events[type] = handler; },
+      setAttribute(name, value) { this[name] = value; },
     });
     return elements.get(id);
   };
@@ -43,7 +44,7 @@ function harness(lang = 'en') {
     console: { error() {} }, setTimeout, clearTimeout };
   vm.createContext(sandbox);
   vm.runInContext(source.slice(start, end) +
-    '\nglobalThis.api = { state, tableHtml, exportRows, resetFile, openFile, runSql, tr, applyLanguage, isReadOnly, renderTableData, inspectDatabase, buildExplicitRelations };', sandbox);
+    '\nglobalThis.api = { state, tableHtml, exportRows, resetFile, openFile, runSql, tr, applyLanguage, isReadOnly, renderTableData, inspectDatabase, objectRows, buildExplicitRelations };', sandbox);
   const bindingsEnd = source.indexOf("    $('#brandName').textContent=", end);
   assert.ok(bindingsEnd > end, 'Event-binding boundary must exist');
   vm.runInContext(source.slice(end, bindingsEnd), sandbox);
@@ -201,7 +202,7 @@ for (const failure of ['file read', 'invalid header', 'engine load', 'database o
 test('ordinary query error clears the previous result, plan, metrics and export cache', () => {
   const h = harness();
   seedPreviousQuery(h);
-  h.state.db.exec = () => { throw new Error('no such table: fictional_missing'); };
+  h.state.db.prepare = () => { throw new Error('no such table: fictional_missing'); };
   h.$('#queryEditor').value = 'SELECT * FROM fictional_missing';
   h.runSql();
   assertNoCachedQuery(h);
@@ -209,10 +210,19 @@ test('ordinary query error clears the previous result, plan, metrics and export 
   assert.equal(h.$('#queryPlan').innerHTML, '');
 });
 
+function preparedResult(columns, rows = []) {
+  let index = -1;
+  return {
+    getColumnNames: () => columns,
+    step: () => ++index < rows.length,
+    get: () => rows[index],
+    free() {},
+  };
+}
+
 test('successful query updates duplicate result cells, count, timing, plan and CSV', () => {
   const h = harness();
-  const result = { columns: ['id', 'id'], values: [[11, 22]] };
-  h.state.db = { exec: () => [result] };
+  h.state.db = { prepare: () => preparedResult(['id', 'id'], [[11, 22]]) };
   h.$('#queryEditor').value = 'SELECT 11 AS id, 22 AS id';
   h.runSql();
   assert.deepEqual(cellValues(h.$('#queryResults').innerHTML), ['11', '22']);
@@ -234,25 +244,39 @@ test('empty table data can render and export its known column headers', () => {
   assert.equal(h.downloads[0].text, '\uFEFFid');
 });
 
-test('zero-row SQL result disables exports and replaces old rows', () => {
-  const h = harness();
+for (const lang of ['en', 'ja']) test(`zero-row SQL keeps headers and exports only the new result (${lang})`, async t => {
+  const h = harness(lang);
   seedPreviousQuery(h);
-  h.state.db.exec = () => [];
-  // sql.js exec returns [] when a SELECT steps no rows.
-  h.$('#queryEditor').value = 'SELECT 1 AS id WHERE 0';
+  const SQL = await embeddedSQLite;
+  h.state.db = new SQL.Database();
+  t.after(() => h.state.db.close());
+  h.state.db.run('CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT); PRAGMA query_only = ON');
+  h.$('#queryEditor').value = 'SELECT id, name FROM users WHERE 0';
   h.runSql();
-  assert.equal(h.$('#queryRows').textContent, '0 rows');
-  assert.equal(h.$('#exportQueryCsv').disabled, true);
-  assert.equal(h.$('#exportQueryJson').disabled, true);
+  assert.equal(h.$('#queryRows').textContent, '0 ' + h.tr('rows'));
+  assert.match(h.$('#queryResults').innerHTML, /<th>id<\/th><th>name<\/th>/);
   assert.doesNotMatch(h.$('#queryResults').innerHTML, /fictional-old-value/);
-  h.exportRows('query-result', 'csv', h.state.lastQuery);
-  assert.equal(h.downloads.length, 0);
+  assert.equal(h.$('#queryPagination').hidden, true);
+  assert.equal(h.$('#exportQueryCsv').disabled, false);
+  assert.equal(h.$('#exportQueryJson').disabled, false);
+  h.$('#exportQueryCsv').onclick();
+  h.$('#exportQueryJson').onclick();
+  assert.deepEqual(h.downloads.map(d => d.text), ['\uFEFFid,name', '[]']);
+
+  h.$('#queryEditor').value = 'SELECT id, name AS id FROM users WHERE 0';
+  h.runSql();
+  assert.equal(h.$('#exportQueryJson').disabled, true);
+  assert.equal(h.$('#queryJsonWarning').hidden, false);
+  h.$('#exportQueryCsv').onclick();
+  h.$('#exportQueryJson').onclick();
+  assert.equal(h.downloads.length, 3);
+  assert.equal(h.downloads.at(-1).text, '\uFEFFid,id');
 });
 
 function runSyntheticQuery(h, count, columns = ['n']) {
   const rows = Array.from({ length: count }, (_, i) => columns.map((_, c) => i + 1 + c));
   let calls = 0;
-  h.state.db = { exec() { calls++; return count ? [{ columns, values: rows }] : []; }, close() {} };
+  h.state.db = { prepare() { calls++; return preparedResult(columns, rows); }, close() {} };
   h.$('#queryEditor').value = 'SELECT n FROM fictional_items';
   h.runSql();
   return { rows, calls: () => calls };
@@ -353,7 +377,7 @@ test('query execution invalidates the previous page before accessing SQLite', ()
   const h = harness();
   seedPreviousQuery(h);
   h.state.queryPage = 2;
-  h.state.db.exec = () => { assertNoCachedQuery(h); assertPagerCleared(h); return []; };
+  h.state.db.prepare = () => { assertNoCachedQuery(h); return preparedResult(['1']); };
   h.$('#queryEditor').value = 'SELECT 1 WHERE 0';
   h.runSql();
   assert.equal(h.$('#queryRows').textContent, '0 rows');
@@ -368,7 +392,7 @@ for (const kind of ['ordinary error', 'blocked SQL', 'reset']) test(`${kind} cle
   if (kind === 'reset') h.resetFile();
   else {
     h.$('#queryEditor').value = kind === 'blocked SQL' ? 'DELETE FROM fictional_items' : 'SELECT missing';
-    h.state.db.exec = () => { throw new Error('missing'); };
+    h.state.db.prepare = () => { throw new Error('missing'); };
     h.runSql();
   }
   assertPagerCleared(h);
@@ -381,7 +405,7 @@ for (const kind of ['ordinary error', 'blocked SQL', 'reset']) test(`${kind} cle
 
 for (const lang of ['en', 'ja']) test(`duplicate names disable JSON with an actionable explanation (${lang})`, () => {
   const h = harness(lang);
-  h.state.db = { exec: () => [{ columns: ['id', 'id', 'id_2'], values: [[11, 22, null]] }] };
+  h.state.db = { prepare: () => preparedResult(['id', 'id', 'id_2'], [[11, 22, null]]) };
   h.$('#queryEditor').value = 'SELECT 11 AS id, 22 AS id, NULL AS id_2';
   h.runSql();
   assert.equal(h.$('#exportQueryJson').disabled, true);
@@ -491,7 +515,8 @@ test('analysis selection does not replace the active data table', () => {
 });
 
 async function loadEmbeddedSQLite() {
-  const artifact = fs.readFileSync(path.join(__dirname, '../sqlite-explorer.html'), 'utf8');
+  const artifact = source.includes('__EMBEDDED_ASSET_BUNDLE_JSON__')
+    ? fs.readFileSync(path.join(__dirname, '../sqlite-explorer.html'), 'utf8') : source;
   const bundle = JSON.parse(artifact.match(/const assetBundle=(.+);/)[1]);
   const compressed = Buffer.from(bundle.dependencies.sqljs.assets.asm.base64, 'base64');
   const engine = { module: { exports: {} }, exports: {}, require, __dirname, __filename, process, TextDecoder, TextEncoder, Uint8Array, console, setTimeout, clearTimeout, performance };
@@ -500,6 +525,164 @@ async function loadEmbeddedSQLite() {
 }
 
 const embeddedSQLite = loadEmbeddedSQLite();
+
+async function dataHarness(t, sql, lang = 'en') {
+  const h = harness(lang);
+  const SQL = await embeddedSQLite;
+  const db = h.state.db = new SQL.Database();
+  t.after(() => db.close());
+  db.run(sql);
+  db.run('PRAGMA query_only = ON');
+  h.sandbox.objectRows = h.objectRows;
+  h.sandbox.renderNavigation = h.sandbox.renderOverview = () => {};
+  await h.inspectDatabase();
+  return h;
+}
+
+const users = `
+  CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, note TEXT, photo BLOB);
+  INSERT INTO users VALUES (1,'Ada','keep-me',X'416461'),(2,'Alan','drop-me',NULL),(3,'Grace','keep-me',NULL);
+  CREATE VIEW user_names AS SELECT name, photo FROM users;
+`;
+
+for (const lang of ['en', 'ja']) test(`Data exports all matching pages in sort and display order (${lang})`, async t => {
+  const h = await dataHarness(t, users, lang);
+  Object.assign(h.state, { selectedTable: 'users', rowFilter: 'keep-me', sortColumn: 'name', sortDir: 'desc', page: 1, pageSize: 1 });
+  h.state.visibleColumns = new Set(['name', 'id']);
+  await h.renderTableData();
+  assert.deepEqual(cellValues(h.$('#dataContainer').innerHTML), ['1', 'Ada']);
+  h.$('#exportTableCsv').onclick();
+  h.$('#exportTableJson').onclick();
+  assert.equal(h.downloads[0].text, '\uFEFFid,name\r\n3,Grace\r\n1,Ada');
+  assert.deepEqual(JSON.parse(h.downloads[1].text), [{id:3, name:'Grace'}, {id:1, name:'Ada'}]);
+  assert.equal(h.state.page, 1);
+
+  h.state.visibleColumns.delete('name');
+  await h.renderTableData();
+  h.$('#exportTableCsv').onclick();
+  assert.equal(h.downloads[2].text, '\uFEFFid\r\n3\r\n1', 'a hidden sort key still orders the result');
+  h.state.rowFilter = 'no match';
+  await h.renderTableData();
+  h.$('#exportTableCsv').onclick();
+  h.$('#exportTableJson').onclick();
+  assert.deepEqual(h.downloads.slice(3).map(d => d.text), ['\uFEFFid', '[]']);
+});
+
+test('Data exports respect exact relationship filters and quoted names', async t => {
+  const h = await dataHarness(t, `
+    CREATE TABLE "order""lines" (id INTEGER, "user id" INTEGER, "unit""price" INTEGER);
+    INSERT INTO "order""lines" VALUES (1,1,100), (2,11,100), (3,1,150);
+  `);
+  Object.assign(h.state, { selectedTable:'order"lines', rowFilter:'1 · 100',
+    relatedFilter: {where: ' WHERE "user id" = ? AND "unit""price" = ?', params:[1,100]} });
+  h.state.visibleColumns = new Set(['id', 'unit"price']);
+  await h.renderTableData();
+  h.$('#exportTableJson').onclick();
+  assert.deepEqual(JSON.parse(h.downloads[0].text), [{id:1, 'unit"price':100}]);
+});
+
+test('immediate downloads use the latest literal filter before the debounced redraw', async t => {
+  const h = await dataHarness(t, `
+    CREATE TABLE items(label TEXT);
+    INSERT INTO items VALUES ('10%_off'), ('1000off'), ('other');
+  `);
+  h.state.selectedTable = 'items';
+  await h.renderTableData();
+  const input = h.$('#rowFilterInput');
+  input.value = '%_';
+  input.events.input({target: input});
+  t.after(() => clearTimeout(h.state.filterTimer));
+  h.$('#exportTableCsv').onclick();
+  assert.equal(h.downloads[0].text, '\uFEFFlabel\r\n10%_off');
+});
+
+test('hiding a column does not change row order by enabling a covering index', async t => {
+  const h = await dataHarness(t, `
+    CREATE TABLE contacts(id INTEGER PRIMARY KEY, name TEXT, note TEXT);
+    INSERT INTO contacts VALUES (1,'Grace','a'), (2,'Ada','b');
+    CREATE INDEX contacts_name ON contacts(name);
+  `);
+  h.state.selectedTable = 'contacts';
+  h.state.visibleColumns = new Set(['id', 'name']);
+  await h.renderTableData();
+  const displayed = cellValues(h.$('#dataContainer').innerHTML);
+  h.$('#exportTableJson').onclick();
+  const exported = JSON.parse(h.downloads[0].text);
+  assert.deepEqual(exported.flatMap(row => Object.values(row).map(String)), displayed);
+});
+
+for (const lang of ['en', 'ja']) test(`global search opens filtered views and skips BLOB columns (${lang})`, async t => {
+  const h = await dataHarness(t, users, lang);
+  const button = {dataset: { searchTable: 'user_names' }};
+  h.sandbox.document.querySelectorAll = selector => selector === '[data-search-table]' ? [button] : [];
+  h.$('#globalSearchInput').value = 'Ada';
+  await h.$('#runGlobalSearch').onclick();
+  assert.deepEqual(Array.from(h.state.globalSearchHits, x => [x.table, x.column, x.value]),
+    [['users', 'name', 'Ada'], ['user_names', 'name', 'Ada']]);
+  assert.match(h.$('#globalSearchResults').innerHTML, /data-search-table="user_names"/);
+  h.$('#globalSearchInput').value = 'unsubmitted edit';
+  await button.onclick();
+  assert.equal(h.state.currentTableIsView, true);
+  assert.equal(h.state.selectedTable, 'user_names');
+  assert.equal(h.state.rowFilter, 'Ada');
+  assert.equal(h.state.currentTableData.rows.length, 1);
+  assert.doesNotMatch(h.$('#dataContainer').innerHTML, /data-record-row/);
+  h.$('#exportTableJson').onclick();
+  assert.deepEqual(JSON.parse(h.downloads[0].text), [{ name:'Ada', photo:'<BLOB 3 bytes>' }]);
+});
+
+test('global search shares its limit across tables and views and can be cancelled', async t => {
+  const h = await dataHarness(t, `
+    CREATE TABLE items(label TEXT);
+    INSERT INTO items VALUES ('a'),('a'),('a'),('a'),('a'),('a'),('a'),('a'),('a');
+    ${Array.from({length: 13}, (_, n) => 'CREATE VIEW v' + n + ' AS SELECT label FROM items;').join('\n')}
+  `);
+  h.$('#globalSearchInput').value = 'a';
+  await h.$('#runGlobalSearch').onclick();
+  assert.equal(h.state.globalSearchHits.length, 100);
+  assert.equal(h.state.globalSearchHits.filter(x => x.table === 'items').length, 8);
+  let frames = 0;
+  h.sandbox.nextFrame = async () => { if (++frames === 2) h.$('#clearGlobalSearch').onclick(); };
+  await h.$('#runGlobalSearch').onclick();
+  assert.equal(frames, 2);
+  assert.equal(h.state.globalSearchHits.length, 0);
+  assert.equal(h.$('#globalSearchResults').innerHTML, '');
+});
+
+test('Health translates cached structural and deep checks when changing languages', async t => {
+  const h = await dataHarness(t, users + `
+    CREATE TABLE orders(id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id));
+    INSERT INTO orders VALUES (11,99);
+  `);
+  const health = () => h.$('#healthContainer').innerHTML;
+  assert.match(health(), /1 warning</);
+  h.sandbox.buildHealth(true);
+  const cached = h.state.health;
+  assert.equal(cached.fk, false);
+  for (const lang of ['ja', 'en']) {
+    h.applyLanguage(lang);
+    assert.equal(h.state.health, cached);
+    assert.match(health(), lang === 'ja' ? /警告 2 件/ : /2 warnings/);
+    assert.match(health(), lang === 'ja' ? /外部キー違反/ : /Foreign-key violations/);
+    assert.ok(health().includes(h.tr('fkNoIndex')));
+    assert.match(health(), /orders rowid=11/);
+  }
+});
+
+test('Cell Inspector preview and clipboard failures follow the language switch', async () => {
+  const h = harness();
+  h.$('#cellDialog').showModal = () => {};
+  h.sandbox.navigator = { clipboard: { async writeText() { throw new Error('denied'); } } };
+  for (const lang of ['ja', 'en']) {
+    h.applyLanguage(lang);
+    h.sandbox.openCellInspector('details', '{"id":42}');
+    const html = h.$('#cellDialogBody').innerHTML;
+    assert.match(html, lang === 'ja' ? />列</ : />Column</);
+    assert.match(html, lang === 'ja' ? />プレビュー</ : />Preview</);
+    await h.$('#copyCellValue').onclick();
+    assert.equal(h.notices.at(-1), lang === 'ja' ? 'コピーに失敗しました' : 'Copy failed');
+  }
+});
 
 test('embedded SQLite preserves wide integers in display and both exports', async () => {
   const SQL = await embeddedSQLite;
@@ -529,7 +712,7 @@ test('embedded SQLite discovers generated columns and valid sqlite-prefixed name
       h.sandbox[name] = () => {};
     }
     // Use SQLite, including its PRAGMAs, for schema inspection.
-    vm.runInContext('globalThis.objectRows = (sql, params = []) => { const result = execRows(sql, params); return result.rows.map(row => Object.fromEntries(result.columns.map((column, i) => [column, row[i]]))); };', h.sandbox);
+    h.sandbox.objectRows = h.objectRows;
     await h.inspectDatabase();
     assert.equal(h.state.tables[0].name, 'sqliteX');
     assert.equal(h.state.tableMeta.get('sqliteX').info.map(column => column.name).join(','), 'x,y');

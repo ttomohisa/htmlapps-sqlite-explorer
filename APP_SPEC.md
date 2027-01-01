@@ -70,11 +70,14 @@ Below 820px:
 - No external runtime script/style URLs.
 - Opening a valid SQLite file populates Overview.
 - Table data pages without loading the entire table into DOM.
+- Data exports include visible columns and all matching rows across pages, respecting the active text or relationship filter and sort order.
+- Global search covers tables and views, skips declared BLOB columns, and shows at most 100 hits. View hits open in Data without record relationship controls.
 - Relationship inference does not replace declared FK data.
 - Write SQL is rejected before execution. The SQLite connection also enables `query_only`.
 - Wide SQLite integers retain all digits in the UI and CSV. JSON represents integers outside the safe JavaScript range as decimal strings.
 - Databases marked as WAL mode display a persistent warning that uncheckpointed changes are outside the loaded main file.
 - SQL result pages render at most 100 cached rows without rerunning queries. New queries, errors, reset, and file replacement clear the previous page state.
+- Zero-row SQL results retain their column headers. With known columns, CSV includes the header and JSON exports an empty array when names are unique.
 - Duplicate result column names disable JSON export with an EN/JA explanation and a download-handler guard. CSV remains positional; distinct-name JSON keeps its object-array format.
 - Language switch updates visible navigation/help text.
 - `dist/index.self-extract.html` has readable loader text, the same embedded favicon as `dist/index.html`, and restores `dist/index.html` byte-for-byte.
